@@ -1,7 +1,12 @@
 import fs from "fs-extra";
 import os from "os";
 import path from "path";
-import { brotliCompressSync, gzipSync } from "zlib";
+import {
+  brotliCompressSync,
+  brotliDecompressSync,
+  gunzipSync,
+  gzipSync,
+} from "zlib";
 import {
   Persistence,
   persistTape,
@@ -760,6 +765,63 @@ describe("Body Field Redaction", () => {
     expect(redactedRequest.email).toEqual("user@example.com");
     expect(redactedRequest.password).toEqual("secret123");
   });
+
+  it.each([
+    ["gzip", gzipSync, gunzipSync],
+    ["br", brotliCompressSync, brotliDecompressSync],
+  ])(
+    "redacts fields in a %s-encoded response body",
+    (contentEncoding, compress, decompress) => {
+      const responseJson = JSON.stringify({
+        auth: "app-key:signature",
+        channel: "private-user-1",
+      });
+
+      const record = {
+        request: {
+          method: "POST",
+          path: "/pusher/auth",
+          headers: {},
+          body: Buffer.from("socket_id=1.2", "utf8"),
+        },
+        response: {
+          status: { code: 200 },
+          headers: { "content-encoding": contentEncoding },
+          body: Buffer.from(compress(Buffer.from(responseJson, "utf8"))),
+        },
+      };
+
+      redactRecordBodyFields(record, ["auth"]);
+
+      const redactedResponse = JSON.parse(
+        decompress(record.response.body).toString("utf8"),
+      );
+      expect(redactedResponse.auth).toEqual("XXXX");
+      expect(redactedResponse.channel).toEqual("private-user-1");
+    },
+  );
+
+  it("keeps the exact bytes of a JSON body that has no field to redact", () => {
+    const responseJson = '{ "id": 12345678901234567890, "price": 1.0 }';
+
+    const record = {
+      request: {
+        method: "GET",
+        path: "/items/1",
+        headers: {},
+        body: Buffer.from("", "utf8"),
+      },
+      response: {
+        status: { code: 200 },
+        headers: {},
+        body: Buffer.from(responseJson, "utf8"),
+      },
+    };
+
+    redactRecordBodyFields(record, ["auth"]);
+
+    expect(record.response.body.toString("utf8")).toEqual(responseJson);
+  });
 });
 
 describe("Persistence.saveTapeToDisk", () => {
@@ -772,6 +834,47 @@ describe("Persistence.saveTapeToDisk", () => {
   afterEach(() => {
     fs.removeSync(tmpDir);
     jest.restoreAllMocks();
+  });
+
+  it("redacts the tape on disk and leaves the record unchanged", () => {
+    const responseBody = gzipSync(
+      Buffer.from(JSON.stringify({ auth: "app-key:signature" }), "utf8"),
+    );
+    const record = {
+      request: {
+        method: "POST",
+        path: "/pusher/auth",
+        headers: { "x-api-key": "secret-key" },
+        body: Buffer.from(JSON.stringify({ password: "secret123" }), "utf8"),
+      },
+      response: {
+        status: { code: 200 },
+        headers: { "content-encoding": "gzip" },
+        body: responseBody,
+      },
+    };
+
+    const persistence = new Persistence(
+      tmpDir,
+      ["x-api-key"],
+      ["auth", "password"],
+    );
+    persistence.saveTapeToDisk("redacted", [record]);
+
+    const [saved] = persistence.loadTapeFromDisk("redacted");
+    expect(saved.request.headers["x-api-key"]).toEqual("XXXX");
+    expect(JSON.parse(saved.request.body.toString("utf8"))).toEqual({
+      password: "XXXX",
+    });
+    expect(
+      JSON.parse(gunzipSync(saved.response.body).toString("utf8")),
+    ).toEqual({ auth: "XXXX" });
+
+    expect(record.request.headers["x-api-key"]).toEqual("secret-key");
+    expect(JSON.parse(record.request.body.toString("utf8"))).toEqual({
+      password: "secret123",
+    });
+    expect(record.response.body).toBe(responseBody);
   });
 
   it.skip("does not throw an unhandled RangeError when the tape is too large to serialize", () => {
