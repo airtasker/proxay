@@ -1,3 +1,18 @@
+# 2.1.0
+
+* Added `--omit-empty-tapes` to skip writing tape files that hold no recorded interactions (#724).
+* Fixed `--redact-body-fields` so that it redacts gzip and brotli bodies, redacts the tape without changing the response sent to the client, and leaves a body that holds none of the fields unchanged (#771).
+* Development and releases now run on Node 24.22.1 (#770).
+* Bumped many versions of third-party dependencies.
+
+# 2.0.0
+
+This version was tagged on GitHub but was not published to npm.
+
+* Added `--redact-body-fields` to redact JSON fields in request and response bodies (#655).
+* Raised the minimum Node version to 18.12 and migrated the project to pnpm (#688).
+* Bumped many versions of third-party dependencies.
+
 # 1.9.0
 
 * Added support for ignoring additional headers during comparison (#604).
