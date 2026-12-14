@@ -822,6 +822,57 @@ describe("Body Field Redaction", () => {
 
     expect(record.response.body.toString("utf8")).toEqual(responseJson);
   });
+
+  it("removes the content-length of a redacted response", () => {
+    const responseJson = JSON.stringify({ auth: "app-key:signature" });
+
+    const record = {
+      request: {
+        method: "POST",
+        path: "/pusher/auth",
+        headers: {},
+        body: Buffer.from("", "utf8"),
+      },
+      response: {
+        status: { code: 200 },
+        headers: {
+          "content-type": "application/json",
+          "content-length": String(Buffer.byteLength(responseJson)),
+        },
+        body: Buffer.from(responseJson, "utf8"),
+      },
+    };
+
+    redactRecordBodyFields(record, ["auth"]);
+
+    expect(record.response.headers).toEqual({
+      "content-type": "application/json",
+    });
+  });
+
+  it("keeps the content-length of a response that has no field to redact", () => {
+    const responseJson = JSON.stringify({ channel: "private-user-1" });
+
+    const record = {
+      request: {
+        method: "GET",
+        path: "/channels/1",
+        headers: {},
+        body: Buffer.from("", "utf8"),
+      },
+      response: {
+        status: { code: 200 },
+        headers: { "content-length": String(Buffer.byteLength(responseJson)) },
+        body: Buffer.from(responseJson, "utf8"),
+      },
+    };
+
+    redactRecordBodyFields(record, ["auth"]);
+
+    expect(record.response.headers["content-length"]).toEqual(
+      String(Buffer.byteLength(responseJson)),
+    );
+  });
 });
 
 describe("Persistence.saveTapeToDisk", () => {
@@ -849,7 +900,10 @@ describe("Persistence.saveTapeToDisk", () => {
       },
       response: {
         status: { code: 200 },
-        headers: { "content-encoding": "gzip" },
+        headers: {
+          "content-encoding": "gzip",
+          "content-length": String(responseBody.length),
+        },
         body: responseBody,
       },
     };
@@ -869,8 +923,12 @@ describe("Persistence.saveTapeToDisk", () => {
     expect(
       JSON.parse(gunzipSync(saved.response.body).toString("utf8")),
     ).toEqual({ auth: "XXXX" });
+    expect(saved.response.headers["content-length"]).toBeUndefined();
 
     expect(record.request.headers["x-api-key"]).toEqual("secret-key");
+    expect(record.response.headers["content-length"]).toEqual(
+      String(responseBody.length),
+    );
     expect(JSON.parse(record.request.body.toString("utf8"))).toEqual({
       password: "secret123",
     });

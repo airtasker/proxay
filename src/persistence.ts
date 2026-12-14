@@ -48,7 +48,7 @@ export class Persistence {
   private redact(record: TapeRecord): TapeRecord {
     const redacted: TapeRecord = {
       request: { ...record.request, headers: { ...record.request.headers } },
-      response: { ...record.response },
+      response: { ...record.response, headers: { ...record.response.headers } },
     };
     redactRequestHeaders(redacted, this.redactHeaders);
     redactRecordBodyFields(redacted, this.redactBodyFields);
@@ -126,7 +126,14 @@ export function redactRecordBodyFields(
   }
 
   record.request.body = redactHttpBodyFields(record.request, redactFields);
-  record.response.body = redactHttpBodyFields(record.response, redactFields);
+
+  const responseBody = redactHttpBodyFields(record.response, redactFields);
+  if (responseBody !== record.response.body) {
+    record.response.body = responseBody;
+    // The header holds the length of the upstream body. A replay that sent it
+    // with the redacted body would promise more bytes than it sends.
+    delete record.response.headers["content-length"];
+  }
 }
 
 /**
