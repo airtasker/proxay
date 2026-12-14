@@ -1,3 +1,7 @@
+# 2.1.1
+
+* Fixed `--redact-body-fields` so that a redacted response can be replayed. The tape no longer keeps the `content-length` of the upstream body for a response whose body was redacted (#774).
+
 # 2.1.0
 
 * Added `--omit-empty-tapes` to skip writing tape files that hold no recorded interactions (#724).
