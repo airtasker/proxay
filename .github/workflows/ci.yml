@@ -107,6 +107,10 @@ jobs:
       - test
       - build
       - lint
+    permissions:
+      contents: read
+      # npm publish --provenance signs the package with the job's OIDC token.
+      id-token: write
     env:
       # Used in setup-node and publish steps
       NODE_AUTH_TOKEN: ${{ secrets.NPMJS_PUBLISH_TOKEN }}
