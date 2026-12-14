@@ -42,12 +42,17 @@ export class Persistence {
   }
 
   /**
-   * Redacts the request headers and body fields of the given record
+   * Returns a redacted copy of the given record. The record itself keeps its
+   * values, because the server still sends its response to the client.
    */
   private redact(record: TapeRecord): TapeRecord {
-    redactRequestHeaders(record, this.redactHeaders);
-    redactRecordBodyFields(record, this.redactBodyFields);
-    return record;
+    const redacted: TapeRecord = {
+      request: { ...record.request, headers: { ...record.request.headers } },
+      response: { ...record.response },
+    };
+    redactRequestHeaders(redacted, this.redactHeaders);
+    redactRecordBodyFields(redacted, this.redactBodyFields);
+    return redacted;
   }
 
   /**
@@ -120,63 +125,72 @@ export function redactRecordBodyFields(
     return;
   }
 
-  // Redact request body
-  record.request.body = redactBufferFields(record.request.body, redactFields);
-
-  // Redact response body
-  record.response.body = redactBufferFields(record.response.body, redactFields);
+  record.request.body = redactHttpBodyFields(record.request, redactFields);
+  record.response.body = redactHttpBodyFields(record.response, redactFields);
 }
 
 /**
- * Redacts fields in a Buffer by parsing as JSON if possible
+ * Redacts fields in the JSON body of a request or response. The body is
+ * decoded from its content-encoding first and encoded the same way afterwards.
+ * A body that is not JSON, or that holds none of the fields, is returned as is.
  */
-function redactBufferFields(buffer: Buffer, redactFields: string[]): Buffer {
-  if (!buffer || buffer.length === 0) {
-    return buffer;
+function redactHttpBodyFields(
+  r: HttpRequest | HttpResponse,
+  redactFields: string[],
+): Buffer {
+  if (!r.body || r.body.length === 0) {
+    return r.body;
   }
 
   try {
-    const bodyString = buffer.toString("utf8");
-    const parsed = JSON.parse(bodyString);
-
-    // Recursively redact fields
-    redactObjectFields(parsed, redactFields);
-
-    // Convert back to buffer
-    return Buffer.from(JSON.stringify(parsed), "utf8");
+    const compressionAlgorithm =
+      convertHttpContentEncodingToCompressionAlgorithm(
+        getHttpContentEncoding(r),
+      );
+    const parsed = JSON.parse(getHttpBodyDecoded(r).toString("utf8"));
+    if (!redactObjectFields(parsed, redactFields)) {
+      return r.body;
+    }
+    return compressBuffer(
+      compressionAlgorithm,
+      Buffer.from(JSON.stringify(parsed), "utf8"),
+    );
   } catch (e) {
-    // If not JSON or can't parse, return original buffer
-    return buffer;
+    // The body is not JSON, or its content-encoding is not supported.
+    return r.body;
   }
 }
 
 /**
- * Recursively redacts fields in an object or array
+ * Recursively redacts fields in an object or array. Returns whether it
+ * redacted at least one field.
  */
-function redactObjectFields(obj: any, redactFields: string[]): void {
+function redactObjectFields(obj: any, redactFields: string[]): boolean {
   if (typeof obj !== "object" || obj === null) {
-    return;
+    return false;
   }
 
   if (Array.isArray(obj)) {
-    // Handle arrays
-    obj.forEach((item) => redactObjectFields(item, redactFields));
-  } else {
-    // Handle objects
-    Object.keys(obj).forEach((key) => {
-      // Check if this key should be redacted (case-insensitive)
-      const shouldRedact = redactFields.some(
-        (field) => field.toLowerCase() === key.toLowerCase(),
-      );
-
-      if (shouldRedact) {
-        obj[key] = "XXXX";
-      } else if (typeof obj[key] === "object" && obj[key] !== null) {
-        // Recursively redact nested objects/arrays
-        redactObjectFields(obj[key], redactFields);
-      }
-    });
+    return obj
+      .map((item) => redactObjectFields(item, redactFields))
+      .some((redacted) => redacted);
   }
+
+  let redactedAny = false;
+  Object.keys(obj).forEach((key) => {
+    // Check if this key should be redacted (case-insensitive)
+    const shouldRedact = redactFields.some(
+      (field) => field.toLowerCase() === key.toLowerCase(),
+    );
+
+    if (shouldRedact) {
+      obj[key] = "XXXX";
+      redactedAny = true;
+    } else if (redactObjectFields(obj[key], redactFields)) {
+      redactedAny = true;
+    }
+  });
+  return redactedAny;
 }
 
 export function persistTape(record: TapeRecord): PersistedTapeRecord {
