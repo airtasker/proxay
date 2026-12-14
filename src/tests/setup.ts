@@ -12,6 +12,7 @@ export function setupServers({
   exactRequestMatching,
   sendProxyPort = false,
   omitEmptyTapes,
+  redactBodyFields,
 }: {
   mode: Mode;
   tapeDirName?: string;
@@ -19,6 +20,7 @@ export function setupServers({
   exactRequestMatching?: boolean;
   sendProxyPort?: boolean;
   omitEmptyTapes?: boolean;
+  redactBodyFields?: string[];
 }) {
   const tapeDir = path.join(__dirname, "tapes", tapeDirName);
   const servers = { tapeDir } as {
@@ -45,6 +47,7 @@ export function setupServers({
       exactRequestMatching,
       proxyPortToSend: sendProxyPort ? PROXAY_PORT : undefined,
       omitEmptyTapes,
+      redactBodyFields,
     });
     await Promise.all([
       servers.proxy.start(PROXAY_PORT),
